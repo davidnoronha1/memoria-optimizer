@@ -30,14 +30,22 @@ struct BCurveStroke {
     bounding_box_height: f64,
     stroke_width: f64,
     color: i64,
-    bezier_points: Vec<Vec<(f32, f32)>>, // each inner Vec has exactly 3 points: [P0, P1, P2]
+    bezier_points: Vec<Vec<(f32, f32)>>, // each inner Vec has exactly 4 points: [P0, P1, P2, P3] (cubic Bézier)
 }
 
 #[tokio::main]
 async fn main() -> Result<(), sqlx::Error> {
     // --- Database Setup ---
-    let database_url = "sqlite:///path/to/MEMORIA/memoria/.dart_tool/sqflite_common_ffi/databases/memoria.db";
-    let pool = SqlitePool::connect(database_url).await?;
+    // Path to a Memoria SQLite database: first CLI argument, else $MEMORIA_DB.
+    let db_path = std::env::args()
+        .nth(1)
+        .or_else(|| std::env::var("MEMORIA_DB").ok())
+        .unwrap_or_else(|| {
+            eprintln!("usage: memoria-optimizer <path/to/memoria.db>  (or set MEMORIA_DB)");
+            std::process::exit(2);
+        });
+    let database_url = format!("sqlite://{}", db_path);
+    let pool = SqlitePool::connect(&database_url).await?;
     println!("Successfully connected to the memoria database!");
 
     // --- Data Loading ---
@@ -104,11 +112,11 @@ fn convert_to_bcurve(polyline_strokes: &[PolylineStroke]) -> Vec<BCurveStroke> {
         // Filter out any polylines that don't have enough points
         polyline.points.len() >= 3
     }).map(|polyline| {
-        // 1. Ramer-Douglas-Peucker for simplification
+        // 1. Points were already simplified with Ramer-Douglas-Peucker in main()
         let simplified_points = polyline.points.iter().map(|pt| Coord2(pt.0.into(), pt.1.into())).collect::<Vec<_>>();
 
 
-        // 2. Fit quadratic Bézier curves (adaptive segmentation)
+        // 2. Fit cubic Bézier curves (adaptive segmentation)
         // epsilon controls geometric error tolerance in units of coordinates
         let bezier_points = flo_curves::bezier::Curve::fit_from_points(&simplified_points, 1.0).unwrap().iter().map(|curve| {
             let x = curve.all_points();
